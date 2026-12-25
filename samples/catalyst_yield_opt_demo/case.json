@@ -1,0 +1,128 @@
+{
+  "case_id": "sample-bio-succinate-esterification-01",
+  "title": "Illustrative Constrained Optimization: Continuous-Flow Bio-Succinic Acid Esterification over Sulfated Zirconia",
+  "input_files": [
+    {"path": "task.md", "role": "task_brief"},
+    {"path": "microreactor_sop.md", "role": "facility_sop"},
+    {"path": "pilot_trials.csv", "role": "historical_trials"}
+  ],
+  "prospective_resource_contract": {
+    "currency": "USD",
+    "budget_limit": 1850,
+    "schedule_limit_hours": 16,
+    "max_booking_windows": 3,
+    "samples_per_window": 3,
+    "instrument_rate_per_hour": 95,
+    "hours_per_sample": 1.5,
+    "reagent_gas_per_sample": 42,
+    "consumable_per_sample": 28,
+    "setup_fee": 180,
+    "disclaimer": "Prospective microreactor facility rate sheet only; not a binding supplier quotation or confirmed slot."
+  },
+  "finite_domains": [
+    {
+      "name": "bed_temp_c",
+      "unit": "C",
+      "min_val": 80,
+      "max_val": 150,
+      "step_size": 10,
+      "hardware_ceiling": 160,
+      "material_ceiling": 130,
+      "safety_ceiling": 130,
+      "constraint_basis": "Sulfated zirconia desulfation and ethanol pressure surge escalate sharply above 130 C."
+    },
+    {
+      "name": "ethanol_acid_ratio",
+      "unit": "mol/mol",
+      "min_val": 3.0,
+      "max_val": 9.0,
+      "step_size": 1.0,
+      "constraint_basis": "Feed pump stoichiometry range 3.0-9.0 mol/mol."
+    },
+    {
+      "name": "space_time_min",
+      "unit": "min",
+      "min_val": 15,
+      "max_val": 60,
+      "step_size": 15,
+      "constraint_basis": "Fixed-bed HPLC pump dwell settings in 15 min increments."
+    }
+  ],
+  "coupled_constraints": [
+    {
+      "id": "PRES-TEMP-ETH",
+      "expression": "bed_temp_c + 4 * ethanol_acid_ratio <= 156",
+      "description": "Combined bed temperature and excess ethanol vapor pressure must satisfy bed_temp_c + 4 * ethanol_acid_ratio <= 156 to keep back-pressure below the 12 bar relief valve limit."
+    }
+  ],
+  "mutual_exclusions": [
+    {
+      "id": "MX-COKE-LOWFLOW",
+      "description": "Operating at bed_temp_c >= 120 C with space_time_min >= 45 min accelerates oligomer coking and irreversible sulfate leaching.",
+      "conditions": [
+        {"parameter": "bed_temp_c", "op": ">=", "value": 120},
+        {"parameter": "space_time_min", "op": ">=", "value": 45}
+      ]
+    }
+  ],
+  "objectives": [
+    {"name": "diester_yield_pct", "unit": "%", "direction": "maximize"},
+    {"name": "energy_intensity_kj_g", "unit": "kJ/g", "direction": "minimize"}
+  ],
+  "observations": [
+    {"trial_id": "T01", "bed_temp_c": 80, "ethanol_acid_ratio": 4.0, "space_time_min": 15, "diester_yield_pct": 58.4, "energy_intensity_kj_g": 4.1},
+    {"trial_id": "T02", "bed_temp_c": 90, "ethanol_acid_ratio": 5.0, "space_time_min": 30, "diester_yield_pct": 69.2, "energy_intensity_kj_g": 4.6},
+    {"trial_id": "T03", "bed_temp_c": 100, "ethanol_acid_ratio": 6.0, "space_time_min": 30, "diester_yield_pct": 77.8, "energy_intensity_kj_g": 5.0},
+    {"trial_id": "T04", "bed_temp_c": 100, "ethanol_acid_ratio": 8.0, "space_time_min": 15, "diester_yield_pct": 74.5, "energy_intensity_kj_g": 5.4},
+    {"trial_id": "T05", "bed_temp_c": 110, "ethanol_acid_ratio": 5.0, "space_time_min": 30, "diester_yield_pct": 81.6, "energy_intensity_kj_g": 5.2},
+    {"trial_id": "T06", "bed_temp_c": 110, "ethanol_acid_ratio": 7.0, "space_time_min": 30, "diester_yield_pct": 86.1, "energy_intensity_kj_g": 5.5},
+    {"trial_id": "T07", "bed_temp_c": 120, "ethanol_acid_ratio": 6.0, "space_time_min": 30, "diester_yield_pct": 88.3, "energy_intensity_kj_g": 6.1}
+  ],
+  "candidate_plans": [
+    {
+      "version_id": "cat_v1_high_temp_overdrive",
+      "label": "High-Temperature Aggressive Yield Sweep",
+      "sample_count": 9,
+      "expected_response_score": 91.5,
+      "parameters": {"bed_temp_c": 140, "ethanol_acid_ratio": 6.0, "space_time_min": 30},
+      "controls_specified": ["Blank ethanol feed flush"],
+      "safety_prerequisites": ["Back-pressure regulator leak test"],
+      "equipment_status": {"packed_bed_microreactor": "available", "gc_fid_analyzer": "available"}
+    },
+    {
+      "version_id": "cat_v2_coking_dwell",
+      "label": "Extended-Dwell High-Conversion Trial",
+      "sample_count": 6,
+      "expected_response_score": 89.0,
+      "parameters": {"bed_temp_c": 120, "ethanol_acid_ratio": 6.0, "space_time_min": 45},
+      "controls_specified": ["Blank ethanol feed flush", "Reference diethyl succinate GC standard"],
+      "safety_prerequisites": ["Pending fume-hood ethanol vapor EHS sign-off"],
+      "equipment_status": {"packed_bed_microreactor": "available", "gc_fid_analyzer": "available"}
+    },
+    {
+      "version_id": "cat_v3_pareto_bounded",
+      "label": "Bounded Two-Stage Pareto Microreactor Plan",
+      "sample_count": 6,
+      "expected_response_score": 86.1,
+      "parameters": {"bed_temp_c": 110, "ethanol_acid_ratio": 7.0, "space_time_min": 30},
+      "controls_specified": ["Blank ethanol feed flush", "Reference diethyl succinate GC standard", "Center-point catalyst stability replicate"],
+      "safety_prerequisites": ["Standard nitrogen purge and pressure-relief verification"],
+      "equipment_status": {"packed_bed_microreactor": "available", "gc_fid_analyzer": "available"}
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "summary": "string",
+    "frontier_recommendation": {
+      "recommended_version_id": "string",
+      "stopping_criterion": "string",
+      "exploration_exploitation_plan": "string"
+    },
+    "plan_audit": "list",
+    "surrogate_model_summary": "object",
+    "evidence": "list",
+    "protocol_report": {"type": "path", "value": "optimization-protocol-report.md"},
+    "frontier_table": {"type": "path", "value": "pareto-frontier-table.csv"}
+  }
+}

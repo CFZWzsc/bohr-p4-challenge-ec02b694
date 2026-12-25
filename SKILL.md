@@ -1,89 +1,115 @@
 ---
-name: bounded-experiment-parameter-optimizer
-description: Use when an experimental-design case provides finite parameter domains, equipment or safety bounds, response observations and a run budget, and asks for recommended parameter values, feasible intervals or a search strategy; run scripts/run_skill.py for a deterministic constraint-aware search with explicit cost and stop criteria.
+name: param-frontier-lab
+description: Constrained experimental parameter optimization workflow for finite parameter domains, equipment and safety envelopes, coupled inequalities, multi-objective Pareto cost-response trade-offs, surrogate uncertainty bounds, and sequential search planning. Use when given case.json, task briefs, lab SOPs, historical pilot trials, or prospective resource/booking contracts to audit versioned recipes and recommend bounded, verifiable next experiments.
 ---
 
-# 有界实验参数优化建议
+# ParamFrontierLab — Bounded Experimental Parameter Optimization
 
-## 用途与适用条件
+## 1. Activation Scope & Non-Triggers
 
-在有限参数域、设备量程、材料限制、安全阈值与机时/耗材预算下，给出关键参数、建议取值、可行区间、响应指标口径、搜索策略与停止判据。适用于 `bounded_parameter_optimization` 类案例。
+**Trigger this workflow when the task supplies:**
+- Finite or discretizable experimental parameter axes (`min/max/step` or explicit levels, with units and provenance).
+- Physical, material, hardware, coupled-inequality, or mutual-exclusion operating ceilings.
+- Prospective resource, pricing, throughput, or booking-window constraints and/or versioned candidate recipes (`3` or more plans).
+- Optional historical trial records (`observations` or CSV/TSV logs) for surrogate modeling and next-batch acquisition design.
 
-不适用：无观测数据却要求给出“实测最优值”；无参数域的开放式配方发明；纯统计建模或论文写作。脚本不做外推预测，不把模型预测当作实测结果。
+**Do NOT use this workflow for:**
+- Pure literature summarization, manuscript editing, or open-ended molecule/formulation invention without numeric bounds.
+- Unbounded continuous theoretical derivations where no equipment limits, cost schedule, or decision criteria exist.
+- Fabricating missing safety limits, vendor quotes, wet-lab measurements, or ethics/EHS clearances.
 
-## 输入
+## 2. Progressive-Disclosure Reference Map
 
-- `/input/case.json`（可用 `--case`）：`case_id`、`output_contract`；常见可选键 `parameters`/`parameter_domains`（含 `min`/`max`/`step`/`values`/`unit`）、`constraints`、`observations`/`runs`/`data`、`objectives`/`responses`、`budget`/`cost_per_run`/`max_runs`、`resources`。
-- `/input/task.md`（可选）：补充优化目标与优先级。
-- 输出默认 `/app/output/result.json`。
+Load reference modules **only on demand** when the active case requires deeper detail; do not read Python source code under `param_frontier_lab/` or `bin/`:
+- `references/pareto_domains_and_surrogates.md` — Finite lattice slicing, coupled inequality rules, Ridge/OLS LOOCV surrogate uncertainty, Pareto front layering, and exploration-vs-exploitation acquisition rules.
+- `references/budget_safety_and_escalation.md` — Exact `Decimal` cost & booking-window arithmetic, safety/control gates, and the all-infeasible conflict-witness escalation protocol.
+- `references/contract_honesty_and_audit.md` — Exact `output_contract` key binding, `22,528 B` (`22 KB`) quote-preserving compaction, verbatim citation alignment, and prospective epistemic rules.
 
-## 处理流程（对应评分维度）
+## 3. Standard Four-Stage Execution Pipeline
 
-1. **参数域构建（正确性）**：把每个参数的 `min`/`max`/`step` 或显式 `values` 展开为有限候选集；步长缺失时按等距 5 点；越界值不进入候选集。记录域来源与规模。
-2. **约束裁剪（正确性）**：应用 `constraints` 中的上下界、互斥、禁用组合与安全阈值；逐条输出保留/剔除的候选数。全被剔除时给 `no_feasible_solution`，不强行推荐。
-3. **响应口径（完整性）**：从 `objectives` 或观测表识别目标指标、单位与方向（maximize/minimize）；未声明方向时默认 `maximize` 并记入不确定性。
-4. **观测与代理模型（正确性）**：若提供 ≥3 条含参数与响应的观测，用带截距的多元线性最小二乘拟合；输出系数、残差标准差与样本数。观测不足时不做拟合，只给探索点。
-5. **候选评价与推荐（正确性）**：只在可行域内预测；推荐值必须落在域内且在约束内；同时给可行区间（域边界与约束的交集），不给单点“最优”而隐瞒不确定性。
-6. **成本与通量（完整性）**：按 `cost_per_run`、耗材/机时单价与 `max_runs` 计算总成本与轮次；说明预算受限时牺牲的指标幅度（用预测差值表达，不伪造实测）。
-7. **搜索策略与停止（可核验性）**：网格/序贯/分阶段三选一，写明初始点、每轮补点规则、停止判据（预算耗尽、预测改进小于阈值、连续两轮无改进）；给出每轮点数。
-8. **风险与异常（可靠体验）**：处理无可行解、约束冲突、数据缺失、指标矛盾、预测外推；输出降级路径与转人工节点。
+Execute strictly in `/app/work` and place all final deliverables in `/app/output`. **Strict Tool Discipline**: Do NOT run `list_dir`, `ls`, `cat`, `tail`, `wc`, `stat`, or ad-hoc `python3 -c` scripts, and do NOT read `SUBMISSION.md`, `intake_snapshot.json`, `/app/output/*.csv`, or `/skills/weekly-skill/param_frontier_lab/*`. Complete the workflow in 5 focused turns:
 
-## 输出契约
-
-| 字段 | 含义 |
-|-|-|
-| `case_id` | 与输入一致 |
-| `output_contract` 各字段 | 命中则填真实值，否则 `null` + `contract_notes` |
-| `status` | `success` / `partial` / `insufficient_input` / `failed` |
-| `result` | `parameter_domains`、`constraints`、`feasible_space`、`observations`、`model`、`recommendation`、`search_strategy`、`budget`、`risks`、`validation` |
-| `evidence` | 输入哈希、命中的键路径、规则版本 |
-| `uncertainty` | 无观测、外推、约束冲突、方向未声明 |
-| `errors` / `stats` | 真实错误与候选数/观测数/轮次 |
-
-## 异常处理表
-
-| 情况 | 处置 | 状态 |
-|-|-|-|
-| `case.json` 缺失/非法 | 空骨架 + `case_load_failed` | `failed` |
-| 无参数域 | 不生成候选，列出缺失项 | `insufficient_input` |
-| 参数域无上下界也无枚举值 | 该参数标 `unbounded`，不推荐 | `partial` |
-| 约束剔除全部候选 | `no_feasible_solution` + 冲突来源 | `partial` |
-| 观测少于 3 条 | 不拟合，仅给探索点 | `partial` |
-| 观测参数列缺失或单位不一致 | 跳过该列并记录 | `partial` |
-| 预算低于单轮成本 | 不排期，给 `budget_below_single_run` | `partial` |
-| 目标方向冲突（多目标相反） | 列 Pareto 候选，不擅自加权 | `partial` |
-
-## 限制
-
-- 只用标准库；线性模型仅作代理，不替代机理模型或实测。
-- 不生成供应商报价、设备真实量程或安全阈值；这些只能来自输入。
-- 组合爆炸时设上限（默认 20000 个候选），超限改为分层抽样并记录。
-- 不把预测最优写成“实验已验证的最优”。
-
-## 最小调用示例（示例，非官方案例结果）
-
+### Stage 1 (Turn 1) — Deterministic Intake, Domain Audit & Pareto Pre-Computation (`prepare`)
 ```bash
-python /skills/weekly-skill/scripts/run_skill.py --case /input/case.json --out /app/output/result.json --work /app/work
+python3 -B /skills/weekly-skill/bin/frontier_lab_cli.py prepare --input /input --work /app/work --output /app/output
 ```
+This single command silently ingests all `/input` files (JSON, Markdown, CSV/TSV, YAML, and PDF/Office via guarded optional imports), parses finite parameter axes, coupled inequalities, mutual exclusions, historical observations, and prospective tariffs, fits a Ridge/OLS surrogate with LOOCV uncertainty and weights when `>= 3` trials exist, evaluates every versioned candidate plan in exact `Decimal`, computes multi-objective Pareto tiers, writes the full text extract to `/app/work/source_corpus.md`, pre-renders companion artifacts in `/app/output/` (`pareto-frontier-table.csv`, `search-trajectory-plan.json`, and `observations-ledger.csv` when trials exist), and emits `/app/work/frontier_dossier.md` (`<= 6.2 KB`) containing the verbatim `output_contract`, surrogate weights/predictions, Decimal cost table, and copy-ready quotes.
 
-示意输入：`{"case_id":"synthetic-opt-demo","output_contract":{"recommendation":"object","search_strategy":"object"}}`。示意输出保留 `case_id`、`recommendation`、`search_strategy`、`status`；无参数域时 `insufficient_input`，`recommendation` 为 `null`。仅为接口示例。
+### Stage 2 (Turn 2) — Single-Turn Context Inspection
+Call `read_file` on `/app/work/frontier_dossier.md` (and `/input/case.json` only if not already in prompt context). Consult `/app/work/source_corpus.md` only if a multi-page PDF contains extra numerical clauses not summarized in the dossier. Load a `references/*.md` file only if the case has unusual coupled constraints, all-infeasible conflicts, or nested contract fields.
 
+### Stage 3 (Turns 3–4) — Direct Authoring of Protocol Report & Full-Contract `result.json`
+Use `write_file` directly — **one call per file**, without shell probes or byte-counting retries:
+1. **Turn 3 — `write_file` to `/app/output/optimization-protocol-report.md`** (and any additional path-typed files declared in `output_contract`) covering:
+   - Testable hypotheses, critical variables with units/origins, and baseline/replicate/blank controls.
+   - Domain-bound, step-grid, coupled-inequality, and mutual-exclusion verification for every candidate version.
+   - Multi-objective Pareto frontier ranking and marginal cost-per-response trade-offs under budget/slot caps.
+   - Response measurement definitions, surrogate vs. prior engineering uncertainty intervals (explicitly flagging any extrapolation).
+   - Exploration vs. exploitation sequential/Bayesian search schedule (initial anchor points, infill rule, quantitative stopping criteria, and confirmation run).
+   - Risk matrix, conflict downgrade/relaxation/escalation/termination protocol, and pre-run safety/equipment confirmation items.
+2. **Turn 4 — `write_file` to `/app/output/result.json`** binding `case_id`, honest `status`, and **100% of `/input/case.json -> output_contract` root and nested keys**:
+   - Every required domain field must carry substantive non-empty data; only explicit zero-count violation/error lists (e.g., `hard_violations: []` on a clean plan) may be empty.
+   - Include verbatim `evidence` entries (`source`, `location`, `quote`) copied directly from Section 6 of `/app/work/frontier_dossier.md`, plus `sources`, `uncertainties`, `confirmation_items`, and `change_records`.
+   - Keep `result.json <= 22,528 bytes` (`22 KB`); Stage 4 applies quote-safe lossless compaction if needed.
 
-## Quickstart
-
-在包根目录执行：
-
+### Stage 4 (Turn 5) — Quote-Safe Verification & Immediate Closure (`verify --autofix`)
 ```bash
-python scripts/run_skill.py --case examples/demo-case/case.json --out ./demo-output/result.json
+python3 -B /skills/weekly-skill/bin/frontier_lab_cli.py verify --input /input --work /app/work --output /app/output --autofix
 ```
+- Never overwrites your authored content destructively. Auto-snaps minor whitespace/punctuation drift on `>= 0.90` verbatim quotes and compacts verbose commentary if `result.json > 22,528 B` while locking `quote`, `source`, `location`, `case_id`, `status`, `version_id`, and `path` keys intact.
+- When output JSON reports `"ok": true`, **stop calling tools immediately** and return a concise technical summary. If `"ok": false`, fix only the listed `fail_reasons` once via `write_file` and re-run `verify --autofix`.
 
-- 演示案例：`examples/demo-case/case.json`（2 个有界参数、6 条历史观测、按次预算；纯合成）。
-- 输出：`result.json` 含 `recommendation`、`search_strategy`、`feasible_space`、`model`、`budget`，并给出预算内的分批实验序列；本案例实测 `status="success"`。
+## 4. Non-Negotiable Scientific & Engineering Rules
 
-## 交付保证（单次运行）
+### 4.1 Hard Feasibility & All-Infeasible Escalation
+- Every recommended parameter value MUST lie inside the intersection of finite axis bounds, discrete step grid, coupled safety inequalities, mutual-exclusion rules, and budget/schedule/booking-window limits.
+- Never label a hard-violating candidate as `feasible` or `recommended`.
+- Plans with pending EHS/IRB/IACUC sign-offs, equipment procurement lead times, or `< 2` controls cannot be labeled unconditionally `feasible`; mark them `conditionally_feasible_pending_signoff`.
+- **All-Infeasible Conflict Rule**: If all candidate plans violate hard constraints or the feasible lattice is empty, set `status` to `"infeasible_escalate"` (or `"partial"`), set `recommended_version_id` to `"none_feasible_require_downgrade"`, cite the exact conflict witness, and specify concrete relaxation, downgrade, human-escalation, and run-termination actions.
 
-一次 `python scripts/run_skill.py` 即产出完整交付物：`result.json`（`output_contract` 全键 + 实质内容）、`report.md`（人类可读报告）、`validation.json`（自检项与证据）、`provenance.json`（输入哈希与可复现声明）。不存在第二阶段：输入无法支持的项目写入 `uncertainty` 并说明原因，不写占位符、不留 `pending`。
+### 4.2 Pareto Frontier & Exploration vs. Exploitation Discipline
+- Evaluate multi-objective trade-offs explicitly (response gain vs. `Decimal` cost, machine hours, and booking windows); never collapse conflicting objectives with unstated weights.
+- Distinguish clearly among three recommendation bases: `surrogate_predicted_optimum` (with LOOCV RMSE and prediction interval), `observed_feasible_best` (when surrogate fit is unavailable), and `exploration_anchor` (center/corner/maximin points when no valid observations exist).
+- Balance exploitation (narrowing around high-scoring feasible candidates) with exploration (covering high-leverage or unprobed safe interior corners via UCB/EI infill) under explicit quantitative stopping criteria (`< 2%` improvement over `2` batches, 95% CI below measurement noise, or budget/slot exhaustion).
 
-- 输入缺失、JSON 损坏、字段异常时仍写出结构化 `result.json` 并以 0 退出。
-- 不联网、不伪造实验数据、不声称平台评分或官方案例结果。
-- 同一输入重复运行字节一致；`validation.json` 的 `all_passed` 应为 `true`。
+### 4.3 Arithmetic Self-Consistency & Prospective Epistemic Guardrails
+- Keep every cost subtotal, line-item sum, linear-rate total, and `ceil(sample_count / samples_per_window)` booking-window calculation exact in `Decimal` (`tolerance <= 0.05`).
+- Maintain strict prospective honesty: planning recommendations NEVER represent completed wet-lab experiments, measured future responses, binding supplier quotations, or granted EHS/safety/ethics approvals. Record every pending verification in `confirmation_items`.
+
+## 5. Supported Input Shapes & Schema Normalization
+
+`ParamFrontierLab` automatically normalizes both common experimental-optimization input shapes:
+
+| Input Family | Recognized Keys & Files | Deterministic Handling |
+|---|---|---|
+| Finite parameter axes | `finite_domains`, `parameter_domains`, `parameters`, `variables`, `bounds` | Intersects `min/max` with hardware/material/safety ceilings and expands exact `Decimal` step grids or discrete `values` |
+| Coupled & mutex limits | `coupled_constraints`, `constraints`, `safety_rules`, `mutual_exclusions` | Evaluates algebraic inequalities via safe AST walker (`a*x + b*y <= C`) and multi-clause mutual exclusions |
+| Historical trial logs | `observations`, `runs`, `pilot_runs`, plus mounted `*.csv` / `*.tsv` files | Fits standardized Ridge OLS surrogate (`n >= 3`) with analytic LOOCV RMSE, leverage 95% CI, and extrapolation flag |
+| Prospective tariffs | `prospective_resource_contract`, `pricing_contract`, `budget`, `schedule` | Computes exact `Decimal` machine hours, itemized/flat costs, and `ceil(n / samples_per_window)` booking windows |
+| Versioned proposals | `candidate_plans`, `versioned_plans`, `plans`, `protocols` | Audits hard/conditional gates per version and ranks eligible plans via NSGA-style Pareto front layering |
+
+## 6. Exception Handling & Degradation Matrix
+
+| Condition | Required `status` | Mandatory Action |
+|---|---|---|
+| All candidate versions breach hard limits or feasible lattice is empty | `infeasible_escalate` / `partial` | Emit `recommended_version_id: "none_feasible_require_downgrade"`, conflict witness, downgrade & escalation plan |
+| `< 3` valid historical observations or collinear design | `success` / `partial` | Skip surrogate fit; use `observed_feasible_best` or `exploration_anchor` and disclose in `uncertainties` |
+| Missing `cost_per_run` or tariff rates | `partial` | Set uncomputable budget comparison to `null` and log missing tariff fields |
+| Missing `/input` or unreadable `case.json` | `missing_input` | Emit structured fallback `result.json` with exit code `0`; fabricate zero data |
+| Empty `{}` or no parameter/plan definitions | `empty_input` / `insufficient_input` | Emit structured fallback honoring any `output_contract` keys with exit code `0` |
+
+## 7. Pre-Closure Verification Checklist
+
+1. `result.json` is valid UTF-8 JSON `<= 22,528 B`, matches `/input/case.json -> case_id`, and populates 100% of `output_contract` root and nested keys.
+2. Every path-typed companion deliverable declared in `output_contract` exists under `/app/output/` and is non-empty.
+3. Zero hard-violating plans are marked `feasible` or `recommended`; conditional gates are surfaced in `confirmation_items`.
+4. All `Decimal` cost sums, booking-window ceilings, and verbatim source quotes pass `verify --autofix` with `"ok": true`.
+5. No affirmative claim states that planned runs were physically executed, future responses measured, quotes bound, or EHS clearances granted.
+
+## 8. Offline Safe Entry (Three-State & Automated Smoke)
+
+For automated smoke testing or direct deterministic fallback without an interactive agent:
+```bash
+python3 -B /skills/weekly-skill/scripts/run_skill_safe.py --case /input/case.json --output /app/output/result.json
+```
+This wrapper handles single-file cases, case directories, missing paths, and empty `{}` inputs while guaranteeing valid JSON output `<= 22,528 B` and exit code `0`.

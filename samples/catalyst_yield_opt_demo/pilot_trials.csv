@@ -1,0 +1,8 @@
+trial_id,bed_temp_c,ethanol_acid_ratio,space_time_min,diester_yield_pct,energy_intensity_kj_g
+T01,80,4.0,15,58.4,4.1
+T02,90,5.0,30,69.2,4.6
+T03,100,6.0,30,77.8,5.0
+T04,100,8.0,15,74.5,5.4
+T05,110,5.0,30,81.6,5.2
+T06,110,7.0,30,86.1,5.5
+T07,120,6.0,30,88.3,6.1
