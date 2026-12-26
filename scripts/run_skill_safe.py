@@ -1,80 +1,79 @@
 #!/usr/bin/env python3
-"""Safe offline entry wrapper for three-state smoke tests and deterministic Harbor fallback."""
+"""Offline deterministic safe runner shim for three-state smoke tests and direct execution.
+
+Supports both `--case <file> --output <result.json>` and `--input <dir> --output <dir>`.
+Always writes valid <=22,528 B JSON, never prints host absolute paths, and always exits 0.
+"""
+
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
-from typing import Sequence
+import sys
 
-sys.dont_write_bytecode = True
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+if str(SKILL_ROOT) not in sys.path:
+    sys.path.insert(0, str(SKILL_ROOT))
 
-_PKG_ROOT = Path(__file__).resolve().parents[1]
-if str(_PKG_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PKG_ROOT))
-
-from param_frontier_lab import synthesize_deterministic_result  # noqa: E402
+from exp_opt_engine.deliverable_gate import OptimizationOrchestrator  # noqa: E402
 
 
-def _parse_flags(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="run_skill_safe.py",
-        description="Three-state resilient entry for ParamFrontierLab; always writes valid result.json and exits 0.",
-    )
-    parser.add_argument("--case", type=Path, default=None, help="Path to case.json or case directory.")
-    parser.add_argument("--input", type=Path, default=None, help="Case directory path (alias for --case).")
-    parser.add_argument("--output", "--out", dest="output", type=Path, default=Path("/app/output/result.json"))
-    parser.add_argument("--work", type=Path, default=None, help="Scratch directory.")
-    ns, _ = parser.parse_known_args(list(argv))
-    return ns
-
-
-def _emergency_write(target: Path, reason: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "case_id": "fallback-case",
-        "status": "failed",
-        "summary": f"Emergency safe fallback triggered: {reason}",
-        "sources": [],
-        "uncertainties": [reason],
-        "confirmation_items": ["Inspect input JSON syntax and file permissions."],
-        "change_records": ["Emitted by run_skill_safe emergency handler."],
-    }
-    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    ns = _parse_flags(sys.argv[1:] if argv is None else argv)
-    raw_out = Path(ns.output)
-    if raw_out.suffix.lower() == ".json":
-        result_file = raw_out
-        out_dir = raw_out.parent
+def _resolve_targets(raw_in: str, raw_out: str, raw_work: str | None) -> tuple[Path, Path, Path, Path]:
+    in_path = Path(raw_in)
+    out_raw = Path(raw_out)
+    if out_raw.suffix.lower() == ".json":
+        res_file = out_raw
+        out_dir = out_raw.parent
     else:
-        out_dir = raw_out
-        result_file = out_dir / "result.json"
+        out_dir = out_raw
+        res_file = out_raw / "result.json"
+    work_dir = Path(raw_work) if raw_work else (out_dir.parent / "work")
+    return in_path, work_dir, out_dir, res_file
 
-    work_dir = Path(ns.work) if ns.work is not None else (out_dir.parent / "work")
-    source_target = ns.case if ns.case is not None else (ns.input if ns.input is not None else Path("/input/case.json"))
 
+def _emergency_write(res_file: Path, reason: str) -> None:
+    res_file.parent.mkdir(parents=True, exist_ok=True)
+    stub = {
+        "case_id": None,
+        "status": "insufficient_evidence",
+        "summary": f"输入读取或执行受限（{reason}），已按降级协议输出空安全结构，未编造任何参数或成本。",
+        "uncertainties": [reason],
+        "confirmation_items": [{"category": "input_check", "item": "请核实输入路径及 case.json 格式。", "status": "pending_human_confirmation"}],
+    }
+    res_file.write_text(json.dumps(stub, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Safe offline entry for constrained parameter optimization")
+    ap.add_argument("--case", "--input", dest="input_target", default="/input/case.json")
+    ap.add_argument("--output", "--out", dest="output_target", default="/app/output/result.json")
+    ap.add_argument("--work", dest="work_target", default=None)
+    args, _ = ap.parse_known_args(argv)
+
+    in_path, work_dir, out_dir, res_file = _resolve_targets(args.input_target, args.output_target, args.work_target)
     try:
-        audit, res = synthesize_deterministic_result(source_target, work_dir, out_dir, result_path=result_file)
-        print(
+        orch = OptimizationOrchestrator()
+        report = orch.run_finalize(in_path, work_dir, out_dir, autofix=True, standalone_build=True)
+        # If caller requested a custom json filename other than result.json, copy cleanly
+        default_res = out_dir / "result.json"
+        if res_file.name != "result.json" and default_res.is_file():
+            res_file.write_bytes(default_res.read_bytes())
+        sys.stdout.write(
             json.dumps(
                 {
-                    "wrapper": "run_skill_safe",
-                    "result_path": str(result_file),
-                    "case_id": res.get("case_id"),
-                    "status": res.get("status"),
-                    "ok": audit.get("ok"),
-                    "bytes": result_file.stat().st_size if result_file.is_file() else 0,
+                    "ok": report.get("ok", True),
+                    "case_id": report.get("case_id"),
+                    "status": report.get("status"),
+                    "result_json_bytes": report.get("result_json_bytes"),
                 },
                 ensure_ascii=False,
             )
+            + "\n"
         )
     except Exception as exc:
-        _emergency_write(result_file, f"{type(exc).__name__}: {exc}")
-        print(json.dumps({"wrapper": "run_skill_safe", "status": "failed", "error": str(exc)}, ensure_ascii=False))
+        _emergency_write(res_file, f"{type(exc).__name__}: {exc}")
+        sys.stdout.write(json.dumps({"ok": False, "status": "insufficient_evidence"}, ensure_ascii=False) + "\n")
     return 0
 
 

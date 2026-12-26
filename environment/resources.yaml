@@ -1,56 +1,57 @@
-skill:
-  name: param-frontier-lab
-  version: 1.0.0
-  entry_document: SKILL.md
+# Runtime environment and bundled asset manifest for constrained parameter optimization
+package:
+  name: exp-bounded-pareto-optimizer
+  version: "2.1.0"
+  entrypoint: SKILL.md
   license: MIT
+  language: zh-CN
 
-runtime:
-  python: ">=3.10"
-  required_packages: []
-  optional_packages:
-    - name: pymupdf
-      import_name: fitz
-      purpose: "Optional silent PDF text extraction (try/except ImportError guarded)"
-    - name: pypdf
-      import_name: pypdf
-      purpose: "Optional fallback PDF text extraction (try/except ImportError guarded)"
-    - name: openpyxl
-      import_name: openpyxl
-      purpose: "Optional Excel trial-sheet ingestion (try/except ImportError guarded)"
-    - name: python-docx
-      import_name: docx
-      purpose: "Optional Word SOP ingestion (try/except ImportError guarded)"
-  network_required: false
-  deterministic_offline: true
+execution_runtime:
+  python_min: "3.10"
+  required_third_party: []
+  optional_guarded_parsers:
+    - fitz
+    - pypdf
+    - pdfplumber
+    - python-docx
+    - openpyxl
+  offline_only: true
+  deterministic: true
+  non_blocking_exit_zero: true
 
-entrypoints:
-  cli_driver: bin/frontier_lab_cli.py
-  safe_wrapper: scripts/run_skill_safe.py
-  library_package: param_frontier_lab
+sandbox_contract:
+  input_dir: /input
+  work_dir: /app/work
+  output_dir: /app/output
+  primary_result: /app/output/result.json
+  result_json_max_bytes: 22528
+  turn1_prewrite_result_json: false
+
+cli_entrypoints:
+  agent_workflow: scripts/opt_cli.py
+  offline_safe_runner: scripts/run_skill_safe.py
+
+engine_modules:
+  - exp_opt_engine/__init__.py
+  - exp_opt_engine/spec_models.py
+  - exp_opt_engine/material_ingest.py
+  - exp_opt_engine/surrogate_math.py
+  - exp_opt_engine/pareto_evaluator.py
+  - exp_opt_engine/deliverable_gate.py
 
 progressive_references:
-  - references/pareto_domains_and_surrogates.md
-  - references/budget_safety_and_escalation.md
-  - references/contract_honesty_and_audit.md
+  - references/feasible_domain_and_pareto.md
+  - references/surrogate_and_sequential_search.md
+  - references/prospective_contract_and_audit.md
 
-sample_fixture:
-  directory: samples/catalyst_yield_opt_demo
-  case_file: samples/catalyst_yield_opt_demo/case.json
-  synthetic_illustrative_only: true
+synthetic_samples:
+  - samples/perovskite_anneal_opt/case.json
+  - samples/perovskite_anneal_opt/task.md
+  - samples/perovskite_anneal_opt/glovebox_anneal_sop.md
 
-deliverables:
-  result_json: /app/output/result.json
-  result_json_max_bytes: 22528
-  protocol_report: /app/output/optimization-protocol-report.md
-  companion_files:
-    - pareto-frontier-table.csv
-    - search-trajectory-plan.json
-    - observations-ledger.csv
-    - frontier-verification-audit.json
-
-packaging_bounds:
+deliverable_limits:
   max_files: 50
-  max_file_bytes: 512000
+  max_single_file_bytes: 512000
   max_package_bytes: 2097152
+  utf8_text_only: true
   symlinks_allowed: false
-  binary_files_allowed: false

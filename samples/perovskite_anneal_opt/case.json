@@ -1,0 +1,141 @@
+{
+  "case_id": "demo-perovskite-anneal-pareto-v2",
+  "title": "钙钛矿光伏薄膜退火与反溶剂滴加参数受约束优化（合成示例）",
+  "input_files": [
+    {"path": "task.md", "role": "task_brief"},
+    {"path": "glovebox_anneal_sop.md", "role": "facility_sop"}
+  ],
+  "prospective_resource_contract": {
+    "currency": "CNY",
+    "budget_limit": 6400,
+    "schedule_limit_hours": 12.0,
+    "max_booking_windows": 3,
+    "samples_per_window": 4,
+    "instrument_rate_per_hour": 260,
+    "hours_per_sample": 0.75,
+    "reagent_gas_per_sample": 145,
+    "consumable_per_sample": 85,
+    "setup_fee": 480,
+    "disclaimer": "前瞻性公共平台机时与耗材核算口径，仅用于实验方案规划比较，不构成商业供应商正式报价或已批准预约。"
+  },
+  "finite_domains": [
+    {
+      "name": "anneal_temp_c",
+      "unit": "°C",
+      "min_val": 80,
+      "max_val": 150,
+      "step_size": 5,
+      "material_ceiling": 125,
+      "safety_ceiling": 130,
+      "constraint_basis": "高于 125 °C 将加剧 Cs0.05FA0.80MA0.15PbI3 有机阳离子挥发与 PbI2 分解；130 °C 为氮气手套箱热台安全联锁上限。"
+    },
+    {
+      "name": "anneal_time_min",
+      "unit": "min",
+      "min_val": 5,
+      "max_val": 45,
+      "step_size": 5,
+      "hardware_ceiling": 40,
+      "constraint_basis": "单槽恒温程序计时器硬件上限为 40 min。"
+    },
+    {
+      "name": "antisolvent_delay_s",
+      "unit": "s",
+      "min_val": 6,
+      "max_val": 24,
+      "step_size": 2,
+      "hardware_floor": 8,
+      "hardware_ceiling": 22,
+      "constraint_basis": "匀胶机自动加液臂最小触发延迟 8 s，超过 22 s 薄膜提前干涸失去反溶剂结晶调控窗口。"
+    }
+  ],
+  "mutual_exclusions": [
+    {
+      "id": "MX-THERMAL-DECOMP",
+      "description": "高温退火（anneal_temp_c >= 120 °C）与长时保温（anneal_time_min >= 30 min）同时出现会诱发 δ-相非钙钛矿杂相与薄膜针孔。",
+      "conditions": [
+        {"parameter": "anneal_temp_c", "op": ">=", "value": 120},
+        {"parameter": "anneal_time_min", "op": ">=", "value": 30}
+      ],
+      "downgrade_rule": "至少将退火温度降至 <= 115 °C 或将退火时长缩短至 <= 25 min。"
+    }
+  ],
+  "coupled_constraints": [
+    {
+      "id": "CC-THERMAL-BUDGET",
+      "expression": "anneal_temp_c * anneal_time_min <= 3400",
+      "description": "累积热负荷（温度×时长）不得超过 3400 °C·min，以防 FTO/SnO2 传输层界面退化。"
+    }
+  ],
+  "objectives": [
+    {
+      "name": "pce_pct",
+      "unit": "%",
+      "direction": "maximize",
+      "target": 22.0
+    }
+  ],
+  "observations": [
+    {"anneal_temp_c": 90, "anneal_time_min": 10, "antisolvent_delay_s": 10, "pce_pct": 19.6},
+    {"anneal_temp_c": 95, "anneal_time_min": 15, "antisolvent_delay_s": 12, "pce_pct": 20.5},
+    {"anneal_temp_c": 100, "anneal_time_min": 20, "antisolvent_delay_s": 14, "pce_pct": 21.4},
+    {"anneal_temp_c": 105, "anneal_time_min": 15, "antisolvent_delay_s": 16, "pce_pct": 21.6},
+    {"anneal_temp_c": 110, "anneal_time_min": 20, "antisolvent_delay_s": 14, "pce_pct": 22.3},
+    {"anneal_temp_c": 115, "anneal_time_min": 25, "antisolvent_delay_s": 12, "pce_pct": 22.7},
+    {"anneal_temp_c": 110, "anneal_time_min": 10, "antisolvent_delay_s": 18, "pce_pct": 21.2},
+    {"anneal_temp_c": 120, "anneal_time_min": 15, "antisolvent_delay_s": 14, "pce_pct": 22.5}
+  ],
+  "candidate_plans": [
+    {
+      "version_id": "plan_v1_overtemp_rush",
+      "label": "高温长时激进结晶方案",
+      "sample_count": 12,
+      "expected_response_score": 23.6,
+      "parameters": {"anneal_temp_c": 135, "anneal_time_min": 30, "antisolvent_delay_s": 12},
+      "controls_specified": ["未退火空白参比片"],
+      "safety_prerequisites": ["手套箱氧水传感器核验"],
+      "equipment_status": {"spin_coater": "available", "hotplate": "available", "solar_simulator": "available"}
+    },
+    {
+      "version_id": "plan_v2_dense_sweep",
+      "label": "高成本三窗口密集扫频方案",
+      "sample_count": 12,
+      "expected_response_score": 22.8,
+      "parameters": {"anneal_temp_c": 115, "anneal_time_min": 25, "antisolvent_delay_s": 12},
+      "controls_specified": ["标准 100 °C/15 min 基线对照片", "中心点平行重复片"],
+      "safety_prerequisites": ["手套箱氯苯排风与热台联锁检查"],
+      "equipment_status": {"spin_coater": "available", "hotplate": "available", "solar_simulator": "available"}
+    },
+    {
+      "version_id": "plan_v3_pareto_balanced",
+      "label": "两阶段 Pareto 均衡序贯优化方案",
+      "sample_count": 8,
+      "expected_response_score": 22.6,
+      "parameters": {"anneal_temp_c": 110, "anneal_time_min": 20, "antisolvent_delay_s": 14},
+      "controls_specified": ["标准 100 °C/15 min 基线对照片", "中心点平行重复片", "J-V 正反扫迟滞校核片"],
+      "safety_prerequisites": ["手套箱氯苯排风与热台联锁检查"],
+      "equipment_status": {"spin_coater": "available", "hotplate": "available", "solar_simulator": "available"}
+    }
+  ],
+  "output_contract": {
+    "case_id": "string",
+    "status": "answered | partial | insufficient_evidence",
+    "summary": "string",
+    "parameter_space_audit": "object",
+    "surrogate_and_uncertainty": "object",
+    "candidate_plan_comparison": "list",
+    "pareto_recommendation": {
+      "recommended_version_id": "string",
+      "stopping_criterion": "string"
+    },
+    "sequential_search_plan": "object",
+    "budget_and_booking_audit": "object",
+    "risks_and_escalation": "object",
+    "confirmation_items": "list",
+    "evidence": "list",
+    "uncertainties": "list",
+    "protocol_report": {"type": "path", "value": "optimization-protocol-report.md"},
+    "pareto_matrix": {"type": "path", "value": "pareto-frontier.csv"},
+    "search_schedule": {"type": "path", "value": "search-schedule.json"}
+  }
+}
