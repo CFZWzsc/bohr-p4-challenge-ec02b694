@@ -1,44 +1,49 @@
-# 实验参数受约束优化与 Pareto 权衡技能提交说明
-
-技能标识：`exp-bounded-pareto-optimizer`（v2.1.0）
-
 ## 好任务
 
-在材料合成、器件工艺、催化反应与生物制造等真实科研实验中，关键工艺参数之间往往存在强耦合与硬边界约束：提高温度或延长保温可能提升短期响应指标，却同时触发材料热分解、设备量程越界、互斥失效或机时耗材预算爆表。通用对话式代理处理此类任务时存在五类典型痛点：
+This Skill package solves a concrete engineering problem: producing a defensible, constraint-aware experimental parameter optimization deliverable when candidate designs are governed by hard limits (equipment capability, material availability, safety ceilings, mutual exclusivity) and by competing cost and response objectives. It is applicable to laboratory and pilot-scale process parameter studies where several candidate configurations must be compared, scheduled, and documented before any wet-lab work begins.
 
-1. 参数建议停留于经验泛谈，未对齐真实设备的离散步进档位、材料上限与安全联锁边界；
-2. 单目标盲目追高响应，忽略单样机时、试剂耗材、固定启动费与预约窗口上限（`ceil(N / samples_per_window)`）；
-3. 面对互斥因子组合、累积热/能耗耦合不等式或全部方案均越界的冲突场景，缺乏硬拦截与规范的降级审批路线；
-4. 将少量历史样本的线性外推预测包装为“已实测最优”，缺失残差标准差、留一交叉验证误差、95% 预测区间与观测边界盒警戒；
-5. 规划措辞混淆前瞻方案与已完成实验，误将平台参考费率写成正式报价或默认 EHS 审批已通过。
+Typical inputs are `/input/case.json` plus supporting materials under `/input` (PDF, CSV, MD, and JSON files such as equipment specifications, safety limits, supplier quotations, and prior study notes). `case.json` defines the case identity, candidate versions, parameter value domains and step grids, constraints, and an `output_contract` whose keys must be mirrored exactly.
 
-将上述全链路固化为离线可复跑、精确十进制算术驱动的受约束实验参数优化 Skill，能够让科研人员和代理在任意新案例上直接获得可审计、可开机核验、诚实披露边界的实验参数方案。
+Expected deliverables are:
+
+- `/app/output/result.json`, matching the `output_contract` root and nested keys, with versions, itemized costs, booking windows, Pareto trade-off, uncertainty intervals, sequential search schedule, conflict downgrade route, evidence, sources, uncertainties, `confirmation_items`, and `change_records`.
+- `/app/output/optimization-protocol-report.md`, the human-readable protocol covering hypotheses, variables, controls, replication, measurement, search stages, stopping criteria, and safety confirmations.
+- `/app/output/pareto-tradeoff-matrix.csv` and `/app/output/sequential-search-schedule.json`, generated during preprocessing.
+
+Out of scope: the package never claims that wet-lab runs were started, that future responses were measured, that quotations are binding, or that EHS or ethics approval has been granted. Genuine unknowns belong in `confirmation_items`. Missing or empty input is not an error condition and terminates cleanly with exit code 0.
+
+This matters because optimization proposals in constrained experimental settings are frequently rejected for exactly these reasons: unverifiable citations, costs recomputed inconsistently, feasibility flags applied to constraint-violating configurations, and open questions buried instead of explicitly listed.
 
 ## 好作品
 
-本作品采用 100% 独立清洁室设计的分层领域引擎（`exp_opt_engine/` 六模块 + `scripts/opt_cli.py` + `scripts/run_skill_safe.py` + 3 篇中文渐进参考规范 + 合成钙钛矿退火优化示例 `samples/perovskite_anneal_opt/`），仅依赖 Python 标准库，对可选文档解析库（`fitz`/`pypdf`/`pdfplumber`/`python-docx`/`openpyxl`）全部使用 `try ... except ImportError` 保护并提供纯标准库降级解析。
+The package separates mechanical computation from authored judgment across four code and document surfaces.
 
-### 核心能力与调用流程
+`SKILL.md` carries the protocol: the role division table, the prepare → parallel read → report write → `result.json` write → `verify --autofix` stage order, the byte budget, the permitted `status` literals (`"success"`, `"infeasible_escalate"`, `"partial"`), and the rule that a fully infeasible case yields `recommended_version_id: "none_feasible_require_downgrade"` with no constraint-violating version marked `feasible`.
 
-- **第 1 步 `inspect`（不预写空 `result.json`）**：解析 `/input/` 下全部真实文件（JSON/MD/TXT/CSV/TSV/PDF/DOCX/XLSX），提取全文溯源语料 `/app/work/corpus_extract.md` 与高信噪比预计算简报 `/app/work/opt_dossier.md`，完成：
-  - 精确 `Decimal` 步进离散与四重安全上限交集（名义域、设备、材料、安全）；
-  - 多条件互斥规则与白名单 AST 耦合不等式拦截（零 `eval`）；
-  - 纯标准库改进 Gram-Schmidt QR-Ridge 线性代理拟合（输出系数、`R²`、残差 `sigma`、`LOOCV_RMSE`、95% 预测区间及观测边界盒外推判定；样本不足时自动诚实降级为已观测可行最优点或探索锚点）；
-  - 精确十进制资源费用/机时/预约窗口核算与多版本方案非支配 Pareto 分层、边际成本权衡；全不可行时自动生成冲突降级与负责人审批清单；
-  - 预生成 `pareto-frontier.csv`、`search-schedule.json`、`observations.csv` 等辅助数据产物。
-- **第 2 步并读与按需参考**：并行读取 `/input/case.json` 与 `/app/work/opt_dossier.md`，仅在遇到冲突降级、外推评估或前瞻合规细则时按需查阅 `references/*.md`。
-- **第 3 步直写交付物**：写出完整科学优化协议报告与符合原样 `output_contract` 键与状态枚举的 `/app/output/result.json`。
-- **第 4 步非阻塞 `finalize --autofix`**：恒定退出码 `0`，不覆盖有效正文、不把正常案例误降级为 `partial`，核对路径产物、逐字引文与前瞻认识论边界，并在超 `22,528 B` 时执行引文保护型无损压缩。
+The Python package does the deterministic work. `scripts/pareto_domain_engine/__init__.py` exposes the engine entry points; `scripts/pareto_domain_engine/contract_p_mdbe80d.py` handles `output_contract` extraction, key mirroring checks, and schema validation; `scripts/pareto_domain_engine/frontier_i_m75b951.py` computes Decimal itemized costs, booking windows, Pareto dominance relations, marginal cost-response efficiency, and the sequential search schedule; `scripts/run_skill.py` is the CLI dispatcher that wires the engine to the `prepare` and `verify` subcommands.
 
-### 适用条件与边界
+Pipeline stages: parse every source under `/input`; dump non-tabular prose into `/app/work/source_corpus_full.md`; extract finite parameter domains and step grids, equipment, material, safety and exclusivity constraints; precompute the three versions with exact Decimal costs and windows, Pareto dominance, and the ordered search schedule; emit `pareto-tradeoff-matrix.csv`, `sequential-search-schedule.json`, and the compact `/app/work/pareto_brief.md` (≤ 6.5 KB) with the embedded `output_contract`. The authoring agent then reads `/app/work/pareto_brief.md` and `/input/case.json` and writes the report and `result.json` directly, quoting precomputed numbers instead of recalculating them.
 
-- 适用于有限参数域、显式设备/材料/安全限值及预算/预约约束下的前瞻实验方案设计（同时兼容版本化多方案比选与经典有限网格+观测数据代理优化两类输入结构）。
-- 不适用联网检索实时商业报价、替代现场 EHS/伦理审批或无离散化依据的无限连续黑箱优化；所有数据缺失与外推均如实留空或标注待确认。
+Validation and judgment rules are enforced by `verify --autofix`: root and nested `output_contract` key mirroring, allowed `status` values, non-empty domain objects and arrays except violation lists (which use `[]`), feasibility consistency against hard constraints, and verbatim quote alignment against source text at ≥ 0.90 after stripping whitespace and punctuation.
+
+Runtime distinguishes three failure modes. Missing materials are a normal outcome handled neutrally by the prepare stage, which still emits a minimal brief and lets the author surface gaps in `confirmation_items`. Insufficient evidence is a content judgement: the author records it in `uncertainties` and marks the affected deliverable `partial` rather than inventing support. Execution failure surfaces as a non-zero exit from the script itself, separate from any contract failure returned through the `verify` result payload.
+
+CLI invocation:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_skill.py prepare --input /input --work /app/work --output /app/output
+python3 /skills/weekly-skill/scripts/run_skill.py verify --input /input --work /app/work --output /app/output --autofix
+```
 
 ## 好效果
 
-以下仅记录离线与本地沙箱实际复核证据，不虚构任何平台评测分数：
+Quality controls are built into the package rather than left to convention. The schema layer checks that `result.json` mirrors `output_contract` exactly at root and nested keys, that `status` is one of the three permitted literals, and that version records carry itemized costs, booking windows, exclusivity checks, and coherent `feasible` flags.
 
-1. **8 项内置对抗自检全通过（`opt_cli.py selftest` 8/8）**：覆盖钙钛矿三方案 Pareto 排序与第 1 轮不预写 `result.json`、经典无候选方案有限网格 QR-Ridge 代理拟合与预算核算、三方案全不可行冲突降级与审批升级、空约束交集拦截、缺失/空输入平滑降级（退出码 0）、超 22,528 B 引文保护无损压缩、原生状态枚举保留，以及观测盒外推警戒与缺失单价置 `null`。
-2. **静态合规与三态冒烟全通过**：包结构通过单包严格校验（0 错误、0 警告、无二进制/缓存/本机路径泄漏、无未保护可选依赖）；`scripts/run_skill_safe.py` 在正常（默认与钙钛矿示例）、输入缺失、空对象三种状态下均稳定返回 `exit 0` 并产出合法 `<= 22,528 B` 的 `result.json`。
-3. **本地 DeepSeek 16,384-token 沙箱实跑验证**：在完全隔离的虚拟沙箱路径（`/skills/weekly-skill`、`/input`、`/app/work`、`/app/output`）中，相比无技能基础代理易出现的越界参数推荐、费用窗口错算与冗长试探，本技能引导代理在精简轮次内完成全部源材料预计算、Pareto 边际权衡、代理区间披露与前瞻合规自检，稳定交付 `status="answered"`、`result.json <= 22,528 B` 及全部契约路径产物。
+Evidence integrity is verified mechanically: each `evidence` entry's `quote` is aligned against the recorded `source` and `location`, with a stripped-alignment threshold of 0.90. Protected fields — `quote`, `verbatim_quote`, `source`, `location`, `path`, `case_id`, `version_id` — are never truncated by the compression pass, so shrinking a file cannot silently damage traceability.
+
+Byte-budget control keeps `result.json` compact: introductory prose is trimmed when the file exceeds the review threshold, while the hard ceiling and the protected-field rule make the outcome predictable. Compression is limited to narrative text and never alters structured findings.
+
+Execution is deterministic and offline. The precompute stage runs from local sources only, with Decimal arithmetic for costs and windows so repeated runs agree exactly. When a source is unreadable or absent, the script degrades gracefully instead of failing the run: it proceeds with the remaining inputs, records the gap, and leaves the author to reflect it in `uncertainties` and `confirmation_items`.
+
+Local verification behavior on provided sample inputs includes a full prepare run, a subsequent `verify --autofix` self-check confirming the contract mirror, `status` enum membership, feasibility consistency, quote alignment, and the byte budget, plus replay of the same inputs to confirm identical outputs. The final reply after `"ok": true` is a short Chinese conclusion summarizing the recommended configuration; no further tool calls follow.
+

@@ -1,0 +1,56 @@
+{
+  "template_id": "pareto-domain-constraint-schema-v3",
+  "usage_note": "Reusable offline template for authoring bounded experimental parameter optimization specs (do NOT read at agent runtime).",
+  "finite_domain_entry": {
+    "name": "parameter_identifier",
+    "unit": "SI_or_domain_unit",
+    "min_val": 0.0,
+    "max_val": 100.0,
+    "step_size": 5.0,
+    "hardware_floor": null,
+    "hardware_ceiling": null,
+    "material_ceiling": null,
+    "safety_ceiling": null,
+    "constraint_basis": "Source SOP section or manual citation justifying the hard limit."
+  },
+  "mutual_exclusion_entry": {
+    "id": "MX-01",
+    "description": "Physical failure mechanism triggered when all conditions hold simultaneously.",
+    "conditions": [
+      {
+        "parameter": "param_a",
+        "op": ">=",
+        "value": 0.0
+      },
+      {
+        "parameter": "param_b",
+        "op": ">=",
+        "value": 0.0
+      }
+    ],
+    "downgrade_rule": "Exact safe fallback setting or constraint relaxation action."
+  },
+  "prospective_resource_contract": {
+    "currency": "USD",
+    "budget_limit": 2000.0,
+    "schedule_limit_hours": 16.0,
+    "max_booking_windows": 4,
+    "samples_per_window": 3,
+    "instrument_rate_per_hour": 100.0,
+    "hours_per_sample": 1.0,
+    "reagent_gas_per_sample": 40.0,
+    "consumable_per_sample": 20.0,
+    "setup_fee": 200.0,
+    "disclaimer": "Prospective core-facility fee schedule only; not a live commercial vendor quotation."
+  },
+  "all_infeasible_escalation_policy": {
+    "recommended_version_id": "none_feasible_require_downgrade",
+    "status": "infeasible_escalate",
+    "required_fields": [
+      "relaxation_options",
+      "downgrade_parameters",
+      "human_escalation_trigger",
+      "termination_criterion"
+    ]
+  }
+}

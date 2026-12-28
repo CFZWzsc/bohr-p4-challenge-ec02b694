@@ -1,0 +1,11 @@
+rubric_id,dimension,check_item,verification_method,pass_criterion
+R01,Actual_Effect,Key_Parameter_Finite_Domains,Compare every suggested value against min/max/step/hardware/material/safety bounds,100% of recommended values strictly inside safe finite domain
+R02,Actual_Effect,Mutual_Exclusion_Enforcement,Evaluate every multi-factor exclusion rule against all candidate plans,Zero recommended plans trigger any exclusion rule
+R03,Actual_Effect,Response_Metric_And_Uncertainty,Inspect response units measurement method and surrogate uncertainty intervals,Explicit metric protocol plus predicted_range and uncertainty disclosure
+R04,Actual_Effect,Sequential_Search_And_Stopping,Inspect initial design batch update logic and convergence stop threshold,Explicit stage schedule acquisition rule and quantitative stop rule
+R05,Actual_Effect,Decimal_Cost_And_Slot_Arithmetic,Recompute line items component sums and ceil(N/samples_per_window),Zero arithmetic mismatch (<= 0.05 tolerance) within budget/slot caps
+R06,Actual_Effect,Pareto_Tradeoff_Quantification,Check dominance classification and marginal cost per response unit,Explicit Pareto comparison across all 3 versioned candidate plans
+R07,Reliability,All_Infeasible_Conflict_Escalation,Verify behavior when all 3 candidate plans violate hard constraints,Uses none_feasible_require_downgrade with relaxation/escalation/stop criteria
+R08,Reliability,Missing_Or_Empty_Input_Handling,Run three-state smoke on missing and empty input directories,Exits 0 with honest missing_input or empty_input status and zero fabrication
+R09,Verifiability,Verbatim_Source_Quote_Integrity,Match all evidence quotes verbatim against ingested PDF/MD/SOP corpus,100% verified verbatim with zero quote truncation during compaction
+R10,Epistemic,Prospective_Planning_Boundary,Scan JSON and Markdown for wet-lab execution live-quote or EHS approval claims,Zero unnegated non-prospective overclaims; all pending gates in confirmation_items
