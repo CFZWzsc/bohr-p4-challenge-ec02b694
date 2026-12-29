@@ -1,0 +1,8 @@
+cost_component,billing_basis,unit_rate_usd,notes
+tube_furnace_runtime,per_hour,22,3.5 hours per quartz boat sample under prospective shared-facility schedule
+synthetic_air_cylinder_gas,per_sample,18,Ultra-zero dry synthetic air allocation per sample boat
+quartz_boat_and_wool_consumables,per_sample,24,Single-use quartz wool plugs and ceramic boat liner per sample
+xrd_and_tga_characterization,per_sample,35,Prospective post-calcination characterization rate not a binding quote
+bet_n2_physisorption_degas,per_sample,15,Auxiliary degas station line item per sample
+furnace_quartz_boat_cleaning,per_window,40,Acid wash and bake-out charged once per booking window of up to 4 samples
+controller_profile_setup_fee,fixed,120,One-time thermocouple and mass-flow check setup fee per campaign

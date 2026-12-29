@@ -1,63 +1,186 @@
-"""CLI driver for ParetoDomainDirectEngine v3: prepare, verify, one-shot smoke, and --selftest."""
+#!/usr/bin/env python3
+"""Thin CLI entrypoint for bounded-param-opt-contract-studio (param_opt_forge)."""
 from __future__ import annotations
 
-def _aux_id(_v):
-    return _v
 import argparse
 import json
 import sys
+import tempfile
+import warnings
 from pathlib import Path
-from typing import Sequence
-sys.dont_write_bytecode = True
-_SCRIPTS_DIR = Path(__file__).resolve().parent
-_PKG_ROOT = _SCRIPTS_DIR.parent
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
-from pareto_domain_engine import DirectContractGate, ParetoFrontierAnalyzer, run_oneshot_verification, run_pareto_selftests
+from typing import Any
 
-def _create_cli() -> argparse.ArgumentParser:
-    ap = _aux_id((argparse.ArgumentParser,)[0](prog='run_skill.py', description='ParetoDomainDirectEngine v3: constrained Pareto frontier planner & quote-safe non-destructive contract gate.'))
-    [_aux_id(ap.add_argument)('--selftest', action='store_true', help='Execute 10 positive & negative adversarial traps.')][0]
-    _aux_id(_aux_id(ap.add_argument)('--input', type=Path, default=None, help='Input directory for one-shot 3-state smoke.'))
-    (_aux_id(ap.add_argument)('--work', type=Path, default=None, help='Working scratch directory.'),)[0]
-    (_aux_id(ap.add_argument)('--output', type=Path, default=None, help='Output directory for one-shot 3-state smoke.'),)[0]
-    sub = _aux_id((ap.add_subparsers,)[0](dest='step'))
-    p_prep = (_aux_id(sub.add_parser)('prepare', help='Silently profile /input sources, compute Pareto/uncertainty schedule, and write <=6.5 KB brief.'),)[0]
-    [_aux_id(p_prep.add_argument)('--input', type=Path, required=True)][0]
-    _aux_id(_aux_id(p_prep.add_argument)('--work', type=Path, required=True))
-    [_aux_id(p_prep.add_argument)('--output', type=Path, default=None)][0]
-    p_ver = [_aux_id(sub.add_parser)('verify', help='Non-destructively validate Agent-authored report and result.json with quote-safe compaction.')][0]
-    _aux_id((p_ver.add_argument,)[0]('--input', type=Path, required=True))
-    [(p_ver.add_argument,)[0]('--work', type=Path, required=True)][0]
-    ((p_ver.add_argument,)[0]('--output', type=Path, required=True),)[0]
-    [(p_ver.add_argument,)[0]('--autofix', action='store_true', help='Auto-snap >=0.90 quotes & quote-safely compact only if >24 KB.')][0]
+sys.dont_write_bytecode = True
+warnings.filterwarnings("ignore")
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from param_opt_forge.bounded_grid_solver import BoundedGridSolver  # noqa: E402
+from param_opt_forge.bundle_reader import BundleReader, write_intake_work_files  # noqa: E402
+from param_opt_forge.deliverable_packager import DeliverablePackager  # noqa: E402
+from param_opt_forge.design_honesty_auditor import DesignHonestyAuditor  # noqa: E402
+from param_opt_forge.forge_selftest import run_all_selftests  # noqa: E402
+
+MAX_STDOUT_BYTES = 2000
+
+
+def _emit_compact_json(payload: dict[str, Any]) -> None:
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > MAX_STDOUT_BYTES:
+        slim = {
+            "ok": payload.get("ok"),
+            "mode": payload.get("mode"),
+            "case_id": payload.get("case_id"),
+            "status": payload.get("status"),
+            "recommended_version_id": payload.get("recommended_version_id"),
+            "audit_passed": payload.get("audit_passed"),
+            "result_bytes": payload.get("result_bytes"),
+            "issue_count": payload.get("issue_count", 0),
+        }
+        raw = json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
+    sys.stdout.write(raw + "\n")
+
+
+def _resolve_output_targets(output_arg: Path | None) -> tuple[Path, Path]:
+    if output_arg is None:
+        out_dir = Path("/app/output")
+        return out_dir, out_dir / "result.json"
+    if output_arg.suffix.lower() == ".json":
+        return output_arg.parent, output_arg
+    return output_arg, output_arg / "result.json"
+
+
+def _execute_mode(
+    mode: str,
+    input_dir: Path | None,
+    case_file: Path | None,
+    work_dir: Path,
+    output_arg: Path | None,
+    autofix: bool = False,
+) -> int:
+    out_dir, result_path = _resolve_output_targets(output_arg)
+    bundle = BundleReader(input_dir=input_dir, case_file=case_file).read()
+    outcome = BoundedGridSolver(bundle).solve()
+    honesty = DesignHonestyAuditor(bundle, outcome).audit()
+    work_files = write_intake_work_files(
+        bundle,
+        work_dir,
+        solver_summary=outcome.to_summary_dict(),
+        honesty_summary=honesty.to_dict(),
+    )
+    packager = DeliverablePackager(bundle, outcome, honesty, out_dir, result_path=result_path)
+
+    if mode == "intake":
+        # Strictly pre-render CSV + sequential-search-schedule.json WITHOUT writing result.json or .md report
+        companions = packager.materialize_intake_companions() if bundle.input_state == "valid" else ()
+        gc = outcome.grid_cardinality
+        _emit_compact_json(
+            {
+                "ok": True,
+                "mode": "intake",
+                "case_id": bundle.case_id,
+                "input_state": bundle.input_state,
+                "domain_rigor_profile": honesty.domain_rigor_profile,
+                "sources_count": len(bundle.sources_manifest),
+                "axes_count": len(bundle.axes),
+                "plans_count": len(bundle.plans),
+                "recommended_version_id": outcome.recommended_version_id,
+                "grid_cardinality": {
+                    "raw": gc.raw_grid_points,
+                    "excluded": gc.excluded_by_mutual_exclusion,
+                    "admissible": gc.admissible_grid_points,
+                },
+                "pre_rendered_companions": list(companions),
+                "result_json_written": False,
+                "brief": work_files["intake_brief_md"],
+            }
+        )
+        return 0
+
+    if mode == "audit" and not autofix:
+        result, audit = packager.run_audit_and_package(write_outputs=False, allow_compact=False)
+        _emit_compact_json(
+            {
+                "ok": audit.audit_passed,
+                "mode": "audit",
+                "case_id": bundle.case_id,
+                "status": result.get("status"),
+                "recommended_version_id": outcome.recommended_version_id,
+                "audit_passed": audit.audit_passed,
+                "result_bytes": audit.result_bytes,
+                "missing_paths": list(audit.missing_paths),
+                "issue_count": len(audit.issues),
+                "issues": list(audit.issues)[:4],
+            }
+        )
+        return 0 if audit.audit_passed else 2
+
+    # oneshot, finalize, or audit --autofix
+    effective_mode = "audit_autofix" if (mode == "audit" and autofix) else mode
+    result, audit = packager.run_audit_and_package(write_outputs=True, allow_compact=True)
+    _emit_compact_json(
+        {
+            "ok": audit.audit_passed,
+            "mode": effective_mode,
+            "case_id": bundle.case_id,
+            "status": result.get("status"),
+            "recommended_version_id": outcome.recommended_version_id,
+            "feasible_count": len(outcome.feasible_version_ids),
+            "domain_rigor_profile": honesty.domain_rigor_profile,
+            "admissible_grid_points": outcome.grid_cardinality.admissible_grid_points,
+            "audit_passed": audit.audit_passed,
+            "result_bytes": audit.result_bytes,
+            "compaction_stage": audit.compaction_stage,
+            "quotes_snapped": audit.quotes_snapped,
+            "materialized_paths": list(audit.materialized_paths),
+            "issue_count": len(audit.issues),
+            "issues": list(audit.issues)[:3],
+        }
+    )
+    if bundle.input_state in {"missing_input", "empty_input"}:
+        return 0
+    return 0 if audit.audit_passed else 2
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description="Bounded parameter optimization studio CLI")
+    ap.add_argument("command", nargs="?", choices=["intake", "audit", "finalize", "oneshot"], default=None)
+    ap.add_argument("--selftest", action="store_true", help="Run 6-scenario adversarial self-test suite")
+    ap.add_argument("--autofix", action="store_true", help="Enable non-destructive quote snap, path check & compaction during audit")
+    ap.add_argument("--input", type=Path, default=None, help="Input directory containing case.json and materials")
+    ap.add_argument("--case", type=Path, default=None, help="Explicit path to case.json")
+    ap.add_argument("--work", type=Path, default=None, help="Scratch/work directory for intake artifacts")
+    ap.add_argument("--output", type=Path, default=None, help="Output directory or result.json path")
     return ap
 
-def main(argv: Sequence[str] | None=None) -> int:
-    ap = (_create_cli(),)[0]
-    ns = ((ap.parse_args,)[0](_aux_id(list(_aux_id(_aux_id(sys.argv)[1:]) if (argv is None,)[0] else argv))),)[0]
-    if (ns.selftest,)[0]:
-        res = (run_pareto_selftests(_PKG_ROOT),)[0]
-        (print(([json.dumps][0](res, ensure_ascii=False),)[0]),)[0]
-        return 0 if _aux_id(res['all_pass']) else 1
-    if ((ns.step,)[0] == 'prepare',)[0]:
-        data = _aux_id([ParetoFrontierAnalyzer.run_prepare][0](_aux_id(ns.input), (ns.work,)[0], (ns.output,)[0]))
-        bp = _aux_id((ns.work,)[0] / 'pareto_brief.md')
-        comps = _aux_id(sorted(([p.name][0] for p in ([(ns.output,)[0].iterdir][0](),)[0] if _aux_id([p.is_file][0]())))) if [(ns.output,)[0] and _aux_id(((ns.output,)[0].is_dir,)[0]())][0] else []
-        [print(_aux_id([json.dumps][0]({'step': 'prepare', 'case_id': [data['case_id']][0], 'input_state': (data['input_state'],)[0], 'all_candidates_infeasible': [((data['search_schedule'],)[0].get,)[0]('all_candidates_infeasible', False)][0], 'sources': [len((data['source_files'],)[0])][0], 'envelopes': (len((data['envelopes'],)[0]),)[0], 'candidates': [(c['version_id'],)[0] for c in (data['candidates'],)[0]], 'output_contract_keys': (list([(_aux_id(data['output_contract']).keys,)[0]()][0]),)[0], 'prerendered': comps, 'brief_path': [str(bp)][0], 'brief_bytes': ((_aux_id(bp.stat)(),)[0].st_size,)[0]}, ensure_ascii=False)))][0]
-        return 0
-    if ((ns.step,)[0] == 'verify',)[0]:
-        (aud, res) = _aux_id(_aux_id(DirectContractGate.verify)(_aux_id(ns.input), (ns.work,)[0], (ns.output,)[0], autofix=_aux_id(bool([ns.autofix][0]))))
-        sizes = {[p.name][0]: ((_aux_id(p.stat)(),)[0].st_size,)[0] for p in _aux_id(sorted(([(ns.output,)[0].iterdir][0](),)[0])) if _aux_id([p.is_file][0]())} if _aux_id(((ns.output,)[0].is_dir,)[0]()) else {}
-        qv = (_aux_id((aud.get,)[0]('quote_verification')) or {},)[0]
-        (print(([json.dumps][0]({'step': 'verify', 'case_id': ((aud.get,)[0]('case_id', ''),)[0], 'status': _aux_id(_aux_id(res.get)('status', ((aud.get,)[0]('status', 'unknown'),)[0])), 'ok': ((aud.get,)[0]('ok', False),)[0], 'audit_pass': _aux_id((aud.get,)[0]('audit_pass', False)), 'all_infeasible_mode': _aux_id((aud.get,)[0]('all_infeasible_mode', False)), 'result_json_bytes': ((aud.get,)[0]('result_json_bytes', [_aux_id(sizes.get)('result.json', 0)][0]),)[0], 'arithmetic_mismatch': ((aud.get,)[0]('arithmetic_mismatch', 0),)[0], 'contract_violations': ((aud.get,)[0]('contract_violations', []),)[0], 'domain_violations': [(aud.get,)[0]('domain_violations', [])][0], 'epistemic_violations': ((aud.get,)[0]('epistemic_violations', []),)[0], 'verified_quotes': f"{[_aux_id(qv.get)('verified_quotes', 0)][0]}/{(_aux_id(qv.get)('total_quotes', 0),)[0]}", 'fail_reasons': [(aud.get,)[0]('fail_reasons', [])][0], 'deliverables_bytes': sizes, 'next_action': 'ALL DELIVERABLES VERIFIED IN /app/output/. Stop invoking tools immediately and write your concise final Chinese optimization summary.' if ((aud.get,)[0]('ok'),)[0] else 'Fix ONLY the listed fail_reasons in /app/output/result.json (or report.md) via write_file and re-run verify --autofix once.'}, ensure_ascii=False),)[0]),)[0]
-        return 0
-    if ((_aux_id(ns.input) is not None,)[0] and ((ns.output,)[0] is not None,)[0],)[0]:
-        wdir = (ns.work,)[0] if [(ns.work,)[0] is not None][0] else _aux_id([(ns.output,)[0].parent][0] / 'work')
-        (aud, res) = (run_oneshot_verification(_aux_id(ns.input), wdir, (ns.output,)[0]),)[0]
-        _aux_id(print(_aux_id([json.dumps][0]({'step': 'oneshot', 'case_id': _aux_id(_aux_id(res.get)('case_id', ((aud.get,)[0]('case_id', ''),)[0])), 'status': _aux_id(_aux_id(res.get)('status', ((aud.get,)[0]('status', 'unknown'),)[0])), 'ok': ((aud.get,)[0]('ok', False),)[0], 'audit_pass': _aux_id((aud.get,)[0]('audit_pass', False))}, ensure_ascii=False))))
-        return 0
-    [[ap.print_help][0]()][0]
-    return 0
-if __name__ == '__main__':
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+
+    if args.selftest:
+        report = run_all_selftests()
+        _emit_compact_json({"ok": report["selftest_ok"], "mode": "selftest", **report})
+        return 0 if report["selftest_ok"] else 1
+
+    mode = args.command or "oneshot"
+    if args.work is not None:
+        work_dir = args.work
+    elif Path("/app/work").parent.is_dir():
+        work_dir = Path("/app/work")
+    else:
+        work_dir = Path(tempfile.gettempdir()) / "param_opt_forge_work"
+    return _execute_mode(
+        mode=mode,
+        input_dir=args.input,
+        case_file=args.case,
+        work_dir=work_dir,
+        output_arg=args.output,
+        autofix=bool(args.autofix),
+    )
+
+
+if __name__ == "__main__":
     raise SystemExit(main())

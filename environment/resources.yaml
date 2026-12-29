@@ -1,0 +1,57 @@
+skill:
+  name: bounded-param-opt-contract-studio
+  version: 1.0.0
+  category: experimental-design
+  entry_markdown: SKILL.md
+  license_file: LICENSE
+
+execution:
+  python_min: "3.10"
+  offline_deterministic: true
+  network_access: false
+  stdout_cap_bytes: 2048
+  stderr_expected_bytes: 0
+  hard_dependencies: []
+  optional_guarded_imports:
+    - module: fitz
+      fallback: pdfplumber_pypdf_or_raw_stream
+    - module: pdfplumber
+      fallback: pypdf_or_raw_stream
+    - module: pypdf
+      fallback: raw_stream_text_scan
+    - module: openpyxl
+      fallback: stdlib_zip_xml_sheet_reader
+    - module: docx
+      fallback: stdlib_zip_xml_doc_reader
+    - module: yaml
+      fallback: stdlib_indent_mapping_reader
+  stdlib_exact_engines:
+    - decimal_grid_and_ledger
+    - csv_and_tsv_corpus_indexer
+    - math_normal_power_check
+
+scripts:
+  entrypoint: scripts/run_skill.py
+  package_root: scripts/param_opt_forge
+  modules:
+    - scripts/param_opt_forge/__init__.py
+    - scripts/param_opt_forge/bundle_reader.py
+    - scripts/param_opt_forge/bounded_grid_solver.py
+    - scripts/param_opt_forge/design_honesty_auditor.py
+    - scripts/param_opt_forge/deliverable_packager.py
+    - scripts/param_opt_forge/forge_selftest.py
+
+references:
+  - references/bounded_optimization_rules.md
+  - references/prospective_honesty_and_controls.md
+
+illustrative_example:
+  dir: examples/zeolite_calcination_opt
+  case_spec: examples/zeolite_calcination_opt/case.json
+  synthetic_notice: "Illustrative zeolite calcination demo only; not formal test data or executed runs."
+
+output_contract_limits:
+  result_json: /app/output/result.json
+  max_result_json_bytes: 21500
+  work_brief: /app/work/opt_intake_brief.md
+  work_facts: /app/work/opt_facts.json
